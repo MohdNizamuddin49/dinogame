@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Dino Runner</title>
+    <style>
+        /*
+         * Basic Reset and Full-Screen Setup
+         */
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            /* Prevent scrollbars */
+            background-color: #87CEEB;
+            /* Final fallback sky color */
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+            /* Disable default touch actions like zoom */
+        }
+
+        /*
+         * Canvas Styling
+         */
+        canvas {
+            display: block;
+            /* Removes extra space below canvas */
+            width: 100vw;
+            height: 100vh;
+        }
+
+        /*
+         * UI Elements (Hidden by default, drawn on canvas mostly)
+         */
+    </style>
+</head>
+
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        /**
+         * Game Configuration Constants
+         */
+        const CONFIG = {
+            GRAVITY: 0.6,
+            JUMP_STRENGTH: -15, // Negative because Y axis is inverted
+            GROUND_HEIGHT: 100, // Height from bottom
+            SPAWN_RATE_INITIAL: 1500, // ms
+            SPEED_INITIAL: 5,
+            SPEED_INCREMENT: 0.5, // How much speed increases
+            SPEED_INTERVAL: 10000, // ms (10 seconds)
+            OBSTACLE_WIDTH: 50,
+            OBSTACLE_HEIGHT: 50,
+            PLAYER_WIDTH: 60,
+            PLAYER_HEIGHT: 60,
+            PLAYER_X: 100 // Player fixed X position
+        };
+
+        /**
+         * Utility function to get random integer
+         */
+        function randomInt(min, max) {
+            return Math.floor(Math.random() * (max - min + 1) + min);
+        }
+
+        /**
+         * Class representing the Player (Dinosaur)
+         */
+        class Player {
+            constructor(canvasWidth, canvasHeight) {
+                this.width = CONFIG.PLAYER_WIDTH;
+                this.height = CONFIG.PLAYER_HEIGHT;
+                this.x = CONFIG.PLAYER_X;
+                this.canvasHeight = canvasHeight; // Store for resizing
+                this.y = canvasHeight - CONFIG.GROUND_HEIGHT - this.height;
+                this.dy = 0; // Vertical velocity
+                this.jumpForce = CONFIG.JUMP_STRENGTH;
+                this.grounded = true;
+                this.originalY = this.y;
+                this.color = '#4CAF50'; // Cute green
+                this.eyeColor = 'white';
+                this.pupilColor = 'black';
+            }
+
+            /**
+             * Handle jumping logic
+             */
+            jump() {
+                if (this.grounded) {
+                    this.dy = this.jumpForce;
+                    this.grounded = false;
+                }
+            }
+
+            /**
+             * Update physics
+             */
+            update() {
+                // Apply gravity
+                this.y += this.dy;
+
+                // Ground collision (Check if player is at or below ground level)
+                if (this.y >= this.originalY) {
+                    this.y = this.originalY;
+                    this.dy = 0;
+                    this.grounded = true;
+                } else {
+                    this.dy += CONFIG.GRAVITY;
+                    this.grounded = false;
+                }
+            }
+
+            /**
+             * Draw the dinosaur
+             */
+            draw(ctx) {
+                // Shadow
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
+                ctx.beginPath();
+                ctx.ellipse(this.x + this.width / 2, this.originalY + this.height + 5, this.width / 2, 10, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Body
+                ctx.fillStyle = this.color;
+                // Simple rounded rect for body
+                this.roundRect(ctx, this.x, this.y, this.width, this.height, 10);
+
+                // Head (slightly above and right)
+                ctx.beginPath();
+                ctx.arc(this.x + this.width - 10, this.y + 10, 20, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Eye
+                ctx.fillStyle = this.eyeColor;
+                ctx.beginPath();
+                ctx.arc(this.x + this.width - 5, this.y + 5, 8, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Pupil
+                ctx.fillStyle = this.pupilColor;
+                ctx.beginPath();
+                ctx.arc(this.x + this.width - 3, this.y + 5, 3, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Tail
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y + this.height - 20);
+                ctx.lineTo(this.x - 20, this.y + this.height - 30);
+                ctx.lineTo(this.x, this.y + this.height - 10);
+                ctx.fill();
+
+                // Legs (simple animation based on if grounded)
+                ctx.fillStyle = '#388E3C'; // Darker green legs
+                if (this.grounded) {
+                    // Standing
+                    ctx.fillRect(this.x + 15, this.y + this.height - 5, 10, 15);
+                    ctx.fillRect(this.x + this.width - 25, this.y + this.height - 5, 10, 15);
+                } else {
+                    // Jumping (legs tucked)
+                    ctx.fillRect(this.x + 15, this.y + this.height - 10, 10, 10);
+                    ctx.fillRect(this.x + this.width - 25, this.y + this.height - 10, 10, 10);
+                }
+            }
+
+            // Helper for rounded rect
+            roundRect(ctx, x, y, w, h, r) {
+                if (w < 2 * r) r = w / 2;
+                if (h < 2 * r) r = h / 2;
+                ctx.beginPath();
+                ctx.moveTo(x + r, y);
+                ctx.arcTo(x + w, y, x + w, y + h, r);
+                ctx.arcTo(x + w, y + h, x, y + h, r);
+                ctx.arcTo(x, y + h, x, y, r);
+                ctx.arcTo(x, y, x + w, y, r);
+                ctx.closePath();
+                ctx.fill();
+            }
+        }
+
+        /**
+         * Class representing Obstacles
+         */
+        class Obstacle {
+            constructor(canvasWidth, canvasHeight, speed) {
+                this.width = CONFIG.OBSTACLE_WIDTH; // width can vary slightly? Keeping fixed for now or random
+                this.height = randomInt(40, 70); // Random height
+                this.x = canvasWidth;
+                this.y = canvasHeight - CONFIG.GROUND_HEIGHT - this.height;
+                this.speed = speed;
+                this.markedForDeletion = false;
+                this.color = '#8B4513'; // SaddleBrown
+                this.type = randomInt(0, 1); // 0: Rock, 1: Stump (visual logic)
+            }
+
+            update() {
+                this.x -= this.speed;
+                if (this.x + this.width < 0) {
+                    this.markedForDeletion = true;
+                }
+            }
+
+            draw(ctx) {
+                // Shadow
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
+                ctx.beginPath();
+                ctx.ellipse(this.x + this.width / 2, this.y + this.height + 5, this.width / 2, 8, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = this.color;
+
+                if (this.type === 0) {
+                    // Rock (rounded)
+                    ctx.beginPath();
+                    ctx.moveTo(this.x, this.y + this.height);
+                    ctx.quadraticCurveTo(this.x + this.width / 2, this.y - 10, this.x + this.width, this.y + this.height);
+                    ctx.fill();
+                    // Detail
+                    ctx.fillStyle = 'rgba(0,0,0,0.1)';
+                    ctx.beginPath();
+                    ctx.arc(this.x + 20, this.y + 30, 5, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    // Stump (rect)
+                    ctx.fillRect(this.x, this.y, this.width, this.height);
+                    // Rings
+                    ctx.fillStyle = '#A0522D'; // Sienna
+                    ctx.beginPath();
+                    ctx.ellipse(this.x + this.width / 2, this.y, this.width / 2, 5, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+        }
+
+        /**
+         * Main Game Class
+         */
+        class Game {
+            constructor(canvasId) {
+                this.canvas = document.getElementById(canvasId);
+                this.ctx = this.canvas.getContext('2d');
+
+                // Setup scaling and sizing - init first
+                this.canvas.width = window.innerWidth;
+                this.canvas.height = window.innerHeight;
+
+                // Initialize entities
+                this.player = new Player(this.canvas.width, this.canvas.height);
+                this.obstacles = [];
+
+                // Game State
+                this.score = 0;
+                this.gameSpeed = CONFIG.SPEED_INITIAL;
+                this.gameOver = false;
+                this.gameStarted = false; // New state for start screen
+                this.lastTime = 0;
+                this.spawnTimer = 0;
+
+                // Speed Increase Logic (Score based)
+                this.lastSpeedIncreaseScore = 0;
+
+                // Background Scroll Offset
+                this.bgOffset = 0;
+
+                // Bind events
+                this.bindInput();
+                window.addEventListener('resize', () => this.resize());
+
+                // Start Loop
+                requestAnimationFrame((t) => this.animate(t));
+            }
+
+            resize() {
+                this.canvas.width = window.innerWidth;
+                this.canvas.height = window.innerHeight;
+
+                // Re-position player ground level
+                if (this.player) {
+                    this.player.originalY = this.canvas.height - CONFIG.GROUND_HEIGHT - this.player.height;
+                    // If player was on ground, snap to new ground
+                    if (this.player.grounded) {
+                        this.player.y = this.player.originalY;
+                    }
+                    // Ensure player doesn't fall below new ground if in air
+                    if (this.player.y > this.player.originalY) {
+                        this.player.y = this.player.originalY;
+                        this.player.grounded = true;
+                        this.player.dy = 0;
+                    }
+                }
+
+                // Re-position obstacles relative to new ground height
+                if (this.obstacles) {
+                    this.obstacles.forEach(obstacle => {
+                        obstacle.y = this.canvas.height - CONFIG.GROUND_HEIGHT - obstacle.height;
+                    });
+                }
+            }
+
+            bindInput() {
+                // Spacebar jump / start / restart
+                window.addEventListener('keydown', (e) => {
+                    if (e.code === 'Space') {
+                        e.preventDefault();
+                        if (!this.gameStarted) {
+                            this.gameStarted = true;
+                            this.player.jump(); // Jump to start
+                        } else if (this.gameOver) {
+                            this.restart();
+                        } else {
+                            this.player.jump();
+                        }
+                    }
+                    if (e.code === 'KeyR' && this.gameOver) {
+                        this.restart();
+                    }
+                });
+
+                // Touch jump / start / restart
+                window.addEventListener('touchstart', (e) => {
+                    e.preventDefault(); // Stop double firing or scroll
+                    if (!this.gameStarted) {
+                        this.gameStarted = true;
+                        this.player.jump();
+                    } else if (this.gameOver) {
+                        this.restart();
+                    } else {
+                        this.player.jump();
+                    }
+                }, { passive: false });
+            }
+
+            restart() {
+                this.score = 0;
+                this.gameSpeed = CONFIG.SPEED_INITIAL;
+                this.gameOver = false;
+                this.gameStarted = true;
+                this.obstacles = [];
+                this.player = new Player(this.canvas.width, this.canvas.height);
+                this.spawnTimer = 0;
+                this.lastSpeedIncreaseScore = 0;
+                this.lastTime = 0;
+                this.bgOffset = 0;
+                requestAnimationFrame((t) => {
+                    this.lastTime = t;
+                    this.animate(t);
+                });
+            }
+
+            /**
+             * Check for collision between rect A and Rect B
+             */
+            checkCollision(player, obstacle) {
+                // Simple AABB collision with slight padding for fairness
+                const padding = 15; // Generous padding
+                return (
+                    player.x < obstacle.x + obstacle.width - padding &&
+                    player.x + player.width - padding > obstacle.x &&
+                    player.y < obstacle.y + obstacle.height - padding &&
+                    player.y + player.height - padding > obstacle.y
+                );
+            }
+
+            drawBackground() {
+                // Sky
+                this.ctx.fillStyle = '#87CEEB';
+                this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+
+                // Sun
+                this.ctx.fillStyle = '#FFD700';
+                this.ctx.beginPath();
+                this.ctx.arc(this.canvas.width - 100, 100, 40, 0, Math.PI * 2);
+                this.ctx.fill();
+
+                // Clouds (Parallax layer 1 - Slowest)
+                this.ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+                const cloudSpeed = this.gameSpeed * 0.1;
+                const cloudOffset = (this.bgOffset * 0.1) % this.canvas.width;
+
+                // Draw a few clouds
+                this.drawCloud(200 - cloudOffset, 150, 1.0);
+                this.drawCloud(800 - cloudOffset, 100, 0.8);
+                this.drawCloud(1200 - cloudOffset, 180, 1.2);
+                // Wrap around clouds
+                if (cloudOffset > 0) {
+                    this.drawCloud(200 - cloudOffset + this.canvas.width, 150, 1.0);
+                    this.drawCloud(800 - cloudOffset + this.canvas.width, 100, 0.8);
+                }
+
+                // Jungle Background (Parallax layer 2 - Mid speed)
+                // Draw distant mountains/trees
+                this.ctx.fillStyle = '#2E8B57'; // SeaGreen
+                const hillWidth = 600;
+                const totalHills = Math.ceil(this.canvas.width / hillWidth) + 1;
+                const hillScroll = (this.bgOffset * 0.2) % hillWidth;
+
+                for (let i = -1; i < totalHills; i++) {
+                    let hx = i * hillWidth - hillScroll;
+                    let hy = this.canvas.height - CONFIG.GROUND_HEIGHT;
+
+                    this.ctx.beginPath();
+                    this.ctx.moveTo(hx, hy);
+                    // Dynamic hill shape
+                    this.ctx.bezierCurveTo(hx + 100, hy - 200, hx + 400, hy - 300, hx + hillWidth, hy);
+                    this.ctx.fill();
+                }
+
+                // Ground (Temple Stone Style)
+                this.ctx.fillStyle = '#C2B280'; // Sand/Stone color
+                this.ctx.fillRect(0, this.canvas.height - CONFIG.GROUND_HEIGHT, this.canvas.width, CONFIG.GROUND_HEIGHT);
+
+                // Ground Pattern (Moving) - Stone Slabs
+                this.ctx.strokeStyle = '#8B4513';
+                this.ctx.lineWidth = 2;
+                const tileSize = 80;
+                const tileScroll = this.bgOffset % tileSize;
+
+                this.ctx.beginPath();
+                // Top line of ground
+                this.ctx.moveTo(0, this.canvas.height - CONFIG.GROUND_HEIGHT);
+                this.ctx.lineTo(this.canvas.width, this.canvas.height - CONFIG.GROUND_HEIGHT);
+
+                // Vertical moving lines (cracks/tiles)
+                for (let x = -tileSize; x < this.canvas.width + tileSize; x += tileSize) {
+                    let drawX = x - tileScroll;
+                    this.ctx.moveTo(drawX, this.canvas.height - CONFIG.GROUND_HEIGHT);
+                    this.ctx.lineTo(drawX, this.canvas.height);
+
+                    // Add some "cracks" or detail
+                    this.ctx.moveTo(drawX + 10, this.canvas.height - CONFIG.GROUND_HEIGHT + 20);
+                    this.ctx.lineTo(drawX + 30, this.canvas.height - CONFIG.GROUND_HEIGHT + 20);
+                }
+                this.ctx.stroke();
+
+                // Grass/Moss on top edge
+                this.ctx.fillStyle = '#556B2F'; // Dark Olive Green
+                this.ctx.fillRect(0, this.canvas.height - CONFIG.GROUND_HEIGHT, this.canvas.width, 15);
+            }
+
+            drawCloud(x, y, scale) {
+                this.ctx.save();
+                this.ctx.translate(x, y);
+                this.ctx.scale(scale, scale);
+                this.ctx.beginPath();
+                this.ctx.arc(0, 0, 30, 0, Math.PI * 2);
+                this.ctx.arc(40, 0, 40, 0, Math.PI * 2);
+                this.ctx.arc(80, 0, 30, 0, Math.PI * 2);
+                this.ctx.fill();
+                this.ctx.restore();
+            }
+
+            drawScore() {
+                this.ctx.fillStyle = 'white';
+                // Add shadow for better visibility
+                this.ctx.shadowColor = 'black';
+                this.ctx.shadowBlur = 5;
+
+                this.ctx.font = 'bold 30px Arial';
+                this.ctx.textAlign = 'right';
+                this.ctx.fillText(`Score: ${Math.floor(this.score)}`, this.canvas.width - 20, 50);
+
+                // Reset shadow
+                this.ctx.shadowBlur = 0;
+            }
+
+            drawStartScreen() {
+                this.ctx.fillStyle = 'rgba(0,0,0,0.5)';
+                this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+
+                this.ctx.shadowColor = 'black';
+                this.ctx.shadowBlur = 10;
+
+                this.ctx.fillStyle = 'white';
+                this.ctx.textAlign = 'center';
+
+                this.ctx.font = 'bold 40px Arial';
+                this.ctx.fillText('Tap on Space Bar', this.canvas.width / 2, this.canvas.height / 2 - 20);
+                this.ctx.fillText('or Tap Screen to Start', this.canvas.width / 2, this.canvas.height / 2 + 30);
+
+                this.ctx.shadowBlur = 0;
+            }
+
+            drawGameOver() {
+                this.ctx.fillStyle = 'rgba(0,0,0,0.7)';
+                this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+
+                this.ctx.shadowColor = 'black';
+                this.ctx.shadowBlur = 10;
+
+                this.ctx.fillStyle = 'white';
+                this.ctx.textAlign = 'center';
+
+                this.ctx.font = 'bold 60px Arial';
+                this.ctx.fillText('GAME OVER', this.canvas.width / 2, this.canvas.height / 2 - 40);
+
+                this.ctx.font = '30px Arial';
+                this.ctx.fillText(`Final Score: ${Math.floor(this.score)}`, this.canvas.width / 2, this.canvas.height / 2 + 20);
+
+                this.ctx.font = '20px Arial';
+                this.ctx.fillText('Press SPACE or Tap to Restart', this.canvas.width / 2, this.canvas.height / 2 + 70);
+
+                this.ctx.shadowBlur = 0;
+            }
+
+            animate(timeStamp) {
+                if (!this.lastTime) this.lastTime = timeStamp;
+                const deltaTime = timeStamp - this.lastTime;
+                this.lastTime = timeStamp;
+
+                // Cap deltaTime
+                let safeDelta = Math.min(deltaTime, 50);
+
+                // Logic loop
+                if (this.gameStarted && !this.gameOver) {
+                    this.update(safeDelta);
+                }
+
+                // Draw loop
+                this.draw();
+
+                if (!this.gameStarted) {
+                    this.drawStartScreen();
+                    requestAnimationFrame((t) => this.animate(t));
+                } else if (this.gameOver) {
+                    this.drawGameOver();
+                } else {
+                    requestAnimationFrame((t) => this.animate(t));
+                }
+            }
+
+            update(deltaTime) {
+                // Update Scroll
+                this.bgOffset += this.gameSpeed;
+
+                // Update Score
+                this.score += (this.gameSpeed * 0.05);
+
+                // Speed Increase Logic (Score based - every 200 points)
+                if (this.score >= this.lastSpeedIncreaseScore + 200) {
+                    this.gameSpeed += CONFIG.SPEED_INCREMENT;
+                    this.lastSpeedIncreaseScore += 200;
+                    console.log("Speed Up! New Speed:", this.gameSpeed);
+                }
+
+                /**
+                 * Obstacle Spawning
+                 */
+                this.spawnTimer += deltaTime;
+
+                const minSpawnTime = 800;
+                let adjustedSpawnRate = Math.max(minSpawnTime, CONFIG.SPAWN_RATE_INITIAL - (this.gameSpeed * 50));
+
+                if (this.spawnTimer > adjustedSpawnRate + randomInt(0, 500)) {
+                    this.obstacles.push(new Obstacle(this.canvas.width, this.canvas.height, this.gameSpeed));
+                    this.spawnTimer = 0;
+                }
+
+                // Update Player
+                this.player.update();
+
+                // Update Obstacles
+                this.obstacles.forEach(obstacle => {
+                    obstacle.speed = this.gameSpeed;
+                    obstacle.update();
+                });
+
+                // Filter Off-screen Obstacles
+                this.obstacles = this.obstacles.filter(o => !o.markedForDeletion);
+
+                // Check Collisions
+                for (const obstacle of this.obstacles) {
+                    if (this.checkCollision(this.player, obstacle)) {
+                        this.gameOver = true;
+                    }
+                }
+            }
+
+            draw() {
+                this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+                this.drawBackground();
+                this.obstacles.forEach(obstacle => obstacle.draw(this.ctx));
+                this.player.draw(this.ctx);
+                this.drawScore();
+            }
+        }
+
+        // Initialize Game when DOM is loaded
+        window.addEventListener('load', () => {
+            const game = new Game('gameCanvas');
+        });
+
+    </script>
+</body>
+
+</html>
